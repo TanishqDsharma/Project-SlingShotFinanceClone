@@ -1,4 +1,10 @@
-# Local walkthrough
+# Two-venue settlement
+
+Set the direction using the venues’ common a and b addresses. Fund the exact sum of both legs. For native input send that sum as ETH. For tokens approve the router. The caller chooses the split and trusts both venues.
+
+The preview adds independent spot quotes. Reserve changes can invalidate that estimate. Execution records output balance before the first call and checks the combined delta after the second. The local demo uses two independent markets with the common FluidSwap interface.
+
+## Local walkthrough
 
 Deploy.run initializes the contracts. LocalDemo.run also performs the interactions below. The broadcast sender owns the initial balances and roles. Amounts use base units unless scaled by ether.
 
@@ -22,60 +28,103 @@ Deploy.run initializes the contracts. LocalDemo.run also performs the interactio
         first.approve(address(route), 100 ether);
         uint256 expected = route.preview(one, two, true, 1 ether, 1 ether);
         route.split(one, two, true, 1 ether, 1 ether, expected, block.timestamp + 1 hours);
-        
+
 ~~~
 
-## Interface notes
+## Contract reference
 
-@notice The same adapter interface handles native ETH and ERC-20 markets from both FluidSwap builds. The caller chooses two venues and the amount sent to each. Settlement uses the measured output balance change.
-@notice Local demonstration asset. Anyone can mint, so never use it as live collateral.
-contract DemoAsset is ERC20 {
-@notice Create test balances in base units.
+### `faucet`
 
-- function faucet(address to, uint256 n) external {
-@notice A constant product market. Address zero denotes native ETH, only as asset A.
-contract Market is ERC20Permit, ReentrancyGuard {
+Create test balances in base units.
 
-- function _sync(uint256 u, uint256 v) private {
+~~~solidity
+function faucet(address to, uint256 n) external
+~~~
 
-- function _pull(address asset, uint256 n) private {
+### `join`
 
-- function _take(address asset, uint256 n) private {
+Supply both sides at the reserve ratio. The first provider sets the initial price.
 
-- function _pay(address asset, address to, uint256 n) private {
-@notice Supply both sides at the reserve ratio. The first provider sets the initial price.
+~~~solidity
+function join(uint256 u, uint256 v, uint256 minimum) external payable nonReentrant returns (uint256 shares)
+~~~
 
-- function join(uint256 u, uint256 v, uint256 minimum) external payable nonReentrant returns (uint256 shares) {
-@notice Burn shares for a pro rata withdrawal rounded down in both assets.
+### `leave`
 
-- function leave(uint256 shares, uint256 minA, uint256 minB) external nonReentrant {
-@notice Quote net output for a gross input in base units.
+Burn shares for a pro rata withdrawal rounded down in both assets.
 
-- function quote(bool forward, uint256 n) public view returns (uint256) {
-@notice Set exactOut to request n output and cap input at limit. Otherwise limit is minimum output.
+~~~solidity
+function leave(uint256 shares, uint256 minA, uint256 minB) external nonReentrant
+~~~
 
-- function trade(bool forward, bool exactOut, uint256 n, uint256 limit, address to, uint256 expiry)
+### `quote`
 
-- function a() external view returns (address);
+Quote net output for a gross input in base units.
 
-- function b() external view returns (address);
+~~~solidity
+function quote(bool forward, uint256 n) public view returns (uint256)
+~~~
 
-- function quote(bool forward, uint256 amount) external view returns (uint256);
+### `trade`
 
-- function trade(bool forward, bool exactOut, uint256 amount, uint256 limit, address to, uint256 expiry)
-@notice Settle two identical asset pairs. Both legs must have positive size.
-contract SplitRoute is ReentrancyGuard {
-@notice Indicate aggregate output using each venue's current reserves.
+Set exactOut to request n output and cap input at limit. Otherwise limit is minimum output.
 
-- function preview(IVenue one, IVenue two, bool forward, uint256 u, uint256 v) external view returns (uint256) {
+~~~solidity
+function trade(bool forward, bool exactOut, uint256 n, uint256 limit, address to, uint256 expiry)
+        external
+        payable
+        nonReentrant
+        returns (uint256 spent, uint256 received)
+~~~
 
-- function _balance(address asset) internal view returns (uint256) {
+### `preview`
 
-- function _leg(IVenue market, bool forward, address input, uint256 n, uint256 expiry) private {
-@notice Pull exact input, execute both legs and send net proceeds to the caller.
+Indicate aggregate output using each venue's current reserves.
 
-- function split(IVenue one, IVenue two, bool forward, uint256 u, uint256 v, uint256 minimum, uint256 expiry)
+~~~solidity
+function preview(IVenue one, IVenue two, bool forward, uint256 u, uint256 v) external view returns (uint256)
+~~~
 
-## Reproduce measurements
+### `split`
 
-Run forge snapshot to refresh .gas-snapshot. Compare numbers only with the same compiler, optimizer and test inputs. Use forge test -vvvv for per-call event and balance traces.
+Pull exact input, execute both legs and send net proceeds to the caller.
+
+~~~solidity
+function split(IVenue one, IVenue two, bool forward, uint256 u, uint256 v, uint256 minimum, uint256 expiry)
+        external
+        payable
+        nonReentrant
+        returns (uint256 amount)
+~~~
+
+## Reproduce verification
+
+Use `forge test --match-contract Boundaries -vvvv` for edge cases and `forge test --match-contract Suite` for the complete workflow, fuzz cases and invariants. Run `forge coverage` and inspect the row for `src/SplitRoute.sol`. The combined total also includes dependency code. A passing invariant only checks the property written in the test over the generated calls.
+
+Local verification used Forge 1.3.5 and Solidity 0.8.30 with the Cancun EVM and 200 optimizer runs. The configuration targets Solidity 0.8.39. Regenerate gas measurements with `forge snapshot` when changing the compiler.
+
+## Continuous integration configuration
+
+The following workflow is provided for review. It is inactive until installed at `.github/workflows/portfolio.yml` in the repository root.
+
+~~~yaml
+name: Portfolio checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.11.0
+      - run: |
+          if [ -d 2026 ]; then cd 2026; fi
+          make deps check demo
+          forge test --gas-report
+          forge coverage
+~~~
