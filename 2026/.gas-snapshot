@@ -1,0 +1,6 @@
+Boundaries:testMarketBoundaries() (gas: 2329592)
+Boundaries:testMarketConfiguration() (gas: 2411217)
+Boundaries:testNativeSplit() (gas: 3776709)
+Suite:invariantAccounting() (runs: 64, calls: 2048, reverts: 1506)
+Suite:testFuzzSplit(uint64) (runs: 1000, μ: 221794, ~: 223057)
+Suite:testWorkflow() (gas: 347848)
